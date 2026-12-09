@@ -28,3 +28,4 @@ htmlcov/
 
 # Local application data
 data/processed/
+textofproject.txt
