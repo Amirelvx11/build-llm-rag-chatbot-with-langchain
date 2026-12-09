@@ -32,6 +32,17 @@ class DocumentRepository:
 
         return document
 
+    def create_many(
+        self,
+        documents: Sequence[dict],
+    ) -> list[Document]:
+        objects = [Document(**document) for document in documents]
+
+        self.session.add_all(objects)
+        self.session.flush()
+
+        return objects
+
     def get_by_id(self, document_id: uuid.UUID) -> Document | None:
         return self.session.get(Document, document_id)
 
@@ -40,6 +51,19 @@ class DocumentRepository:
             Document.content_hash == content_hash
         )
         return self.session.scalar(statement)
+
+    def get_existing_hashes(
+        self,
+        content_hashes: Sequence[str],
+    ) -> set[str]:
+        if not content_hashes:
+            return set()
+
+        statement = select(Document.content_hash).where(
+            Document.content_hash.in_(content_hashes)
+        )
+
+        return set(self.session.scalars(statement).all())
 
     def list_all(self) -> Sequence[Document]:
         statement = select(Document).order_by(Document.created_at.desc())

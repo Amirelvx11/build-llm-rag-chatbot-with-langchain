@@ -31,7 +31,7 @@ class Document(Base):
     content_hash: Mapped[str] = mapped_column(
         String(64),
         nullable=False,
-        index=True,
+        unique=True,
     )
 
     document_metadata: Mapped[dict] = mapped_column(
