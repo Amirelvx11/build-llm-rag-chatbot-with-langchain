@@ -10,7 +10,8 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy import Computed
+from sqlalchemy.dialects.postgresql import JSONB, UUID, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.database.base import Base
 
@@ -31,6 +32,11 @@ class Chunk(Base):
             "embedding",
             postgresql_using="hnsw",
             postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        Index(
+            "ix_chunks_search_vector_gin",
+            "search_vector",
+            postgresql_using="gin",
         ),
     )
 
@@ -54,6 +60,15 @@ class Chunk(Base):
 
     content: Mapped[str] = mapped_column(
         Text,
+        nullable=False,
+    )
+
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english'::regconfig, content)",
+            persisted=True,
+        ),
         nullable=False,
     )
 

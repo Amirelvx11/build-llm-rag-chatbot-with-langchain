@@ -1,9 +1,10 @@
 import math
 import uuid
 from collections.abc import Sequence
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session, selectinload
 from src.database.models.chunk import Chunk
+from src.database.models.document import Document # Register ORM relationship target.
 
 
 MAX_RETRIEVAL_LIMIT = 100
@@ -101,7 +102,7 @@ class ChunkRepository:
         statement = (
             select(Chunk, distance.label("distance"))
             .options(selectinload(Chunk.document))
-            .order_by(distance.asc())
+            .order_by(distance.asc(), Chunk.id.asc())
             .limit(limit)
         )
 
@@ -115,6 +116,56 @@ class ChunkRepository:
         return [
             (chunk, float(distance))
             for chunk, distance in results
+        ]
+
+    def full_text_search(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        document_id: uuid.UUID | None = None,
+    ) -> list[tuple[Chunk, float]]:
+        """Retrieve chunks using PostgreSQL full-text search."""
+
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+
+        if not query.strip():
+            raise ValueError("query cannot be empty")
+
+        if not 1 <= limit <= MAX_RETRIEVAL_LIMIT:
+            raise ValueError(
+                f"limit must be between 1 and {MAX_RETRIEVAL_LIMIT}"
+            )
+
+        search_query = func.websearch_to_tsquery(
+            "english",
+            query,
+        )
+
+        rank = func.ts_rank_cd(
+            Chunk.search_vector,
+            search_query,
+        )
+
+        statement = (
+            select(Chunk, rank.label("rank"))
+            .where(Chunk.search_vector.op("@@")(search_query))
+            .options(selectinload(Chunk.document))
+            .order_by(rank.desc(), Chunk.id.asc())
+            .limit(limit)
+        )
+
+        if document_id is not None:
+            statement = statement.where(
+                Chunk.document_id == document_id
+            )
+
+        results = self.session.execute(statement).all()
+
+        return [
+            (chunk, float(score))
+            for chunk, score in results
         ]
 
     def delete(self, chunk: Chunk) -> None:

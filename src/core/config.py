@@ -35,6 +35,21 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = Field(default=5432, ge=1, le=65535)
 
+    # Retrieval
+    retrieval_candidate_limit: int = Field(default=20, ge=1, le=100)
+    retrieval_result_limit: int = Field(default=5, ge=1, le=100)
+    retrieval_rrf_k: int = Field(default=60, ge=1)
+    retrieval_vector_weight: float = Field(
+        default=1.0,
+        gt=0,
+        allow_inf_nan=False,
+    )
+    retrieval_keyword_weight: float = Field(
+        default=1.0,
+        gt=0,
+        allow_inf_nan=False,
+    )
+
     @property
     def database_url(self) -> URL:
         """Build a SQLAlchemy URL for PostgreSQL using Psycopg 3."""
