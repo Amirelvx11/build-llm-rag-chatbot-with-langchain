@@ -1,8 +1,12 @@
+import math
 import uuid
 from collections.abc import Sequence
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from src.database.models.chunk import Chunk
+
+
+MAX_RETRIEVAL_LIMIT = 100
 
 
 class ChunkRepository:
@@ -60,6 +64,58 @@ class ChunkRepository:
         )
 
         return self.session.scalars(statement).all()
+
+    def similarity_search(
+        self,
+        query_embedding: Sequence[float],
+        *,
+        limit: int = 5,
+        document_id: uuid.UUID | None = None,
+    ) -> list[tuple[Chunk, float]]:
+        """Retrieve chunks ordered by ascending cosine distance."""
+
+        if not 1 <= limit <= MAX_RETRIEVAL_LIMIT:
+            raise ValueError(
+                f"limit must be between 1 and {MAX_RETRIEVAL_LIMIT}"
+            )
+
+        if len(query_embedding) != 768:
+            raise ValueError(
+                "query_embedding must contain exactly 768 dimensions"
+            )
+
+        if not all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            for value in query_embedding
+        ):
+            raise ValueError(
+                "query_embedding must contain only finite numeric values"
+            )
+
+        vector = [float(value) for value in query_embedding]
+
+        distance = Chunk.embedding.cosine_distance(vector)
+
+        statement = (
+            select(Chunk, distance.label("distance"))
+            .options(selectinload(Chunk.document))
+            .order_by(distance.asc())
+            .limit(limit)
+        )
+
+        if document_id is not None:
+            statement = statement.where(
+                Chunk.document_id == document_id
+            )
+
+        results = self.session.execute(statement).all()
+
+        return [
+            (chunk, float(distance))
+            for chunk, distance in results
+        ]
 
     def delete(self, chunk: Chunk) -> None:
         self.session.delete(chunk)
