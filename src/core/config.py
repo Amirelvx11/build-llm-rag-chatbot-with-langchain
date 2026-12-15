@@ -25,6 +25,19 @@ class Settings(BaseSettings):
     ollama_fallback_model: str = "qwen3:1.7b"
     ollama_embedding_model: str = "nomic-embed-text"
 
+    ollama_temperature: float = Field(
+        default=0.2,
+        ge=0.0,
+        le=2.0,
+        allow_inf_nan=False,
+    )
+    ollama_num_predict: int = Field(default=1024, ge=1)
+    ollama_timeout: float = Field(
+        default=120.0,
+        gt=0.0,
+        allow_inf_nan=False,
+    )
+
     # Embeddings
     embedding_batch_size: int = Field(default=32, ge=1)
 
