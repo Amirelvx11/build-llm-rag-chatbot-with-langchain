@@ -1,6 +1,8 @@
+import re
 from uuid import UUID
 from sqlalchemy.orm import Session
 from langchain_core.output_parsers import StrOutputParser
+from langchain_core.messages import HumanMessage
 from src.core.logging import get_logger
 from src.llm.chat_model import LLMService
 from src.llm.prompts import RAG_PROMPT_TEMPLATE
@@ -15,6 +17,8 @@ INSUFFICIENT_CONTEXT_ANSWER = (
     "to answer this question reliably."
 )
 
+class RAGResponseValidationError(RuntimeError):
+    """Raised when the generated answer fails source citation validation."""
 
 class RAGService:
     """Coordinate hybrid retrieval, context construction, and LLM generation."""
@@ -46,12 +50,53 @@ class RAGService:
         )
         self.output_parser = StrOutputParser()
 
+    @staticmethod
+    def _has_valid_citations(
+        answer: str,
+        sources: tuple,
+    ) -> bool:
+        """Validate bullet formatting and source references."""
+
+        if answer.strip() == INSUFFICIENT_CONTEXT_ANSWER:
+            return True
+
+        allowed_citations = {
+            f"[{source.source_label}]"
+            for source in sources
+        }
+
+        lines = [
+            line.strip()
+            for line in answer.splitlines()
+            if line.strip()
+        ]
+
+        if not lines:
+            return False
+
+        for line in lines:
+            if not line.startswith(("- ", "* ")):
+                return False
+
+            citations = set(
+                re.findall(r"\[Source \d+\]", line)
+            )
+
+            if not citations or not citations.issubset(allowed_citations):
+                return False
+
+            if not re.search(r"(?:\s*\[Source \d+\])+[.!?]?$", line):
+                return False
+
+        return True
+
     def answer(
         self,
         question: str,
         *,
         limit: int | None = None,
         document_id: UUID | None = None,
+        hospital_name: str | None = None,
     ) -> RAGResponse:
         """Answer a question using retrieved documents and local generation."""
 
@@ -67,6 +112,7 @@ class RAGService:
             question,
             limit=limit,
             document_id=document_id,
+            hospital_name=hospital_name,
         )
 
         context_result = self.context_builder.build(retrieval_results)
@@ -91,10 +137,66 @@ class RAGService:
         )
 
         ai_message = self.llm_service.invoke(prompt_value)
+
+        if ai_message.response_metadata.get("done_reason") == "length":
+            raise RuntimeError(
+                "The RAG response was truncated by the output token limit."
+            )
+
         answer_text = self.output_parser.invoke(ai_message).strip()
 
         if not answer_text:
             raise RuntimeError("The LLM returned an empty response.")
+
+        if not self._has_valid_citations(
+            answer_text,
+            context_result.sources,
+        ):
+            logger.warning(
+                "RAG answer failed citation validation. Retrying once."
+            )
+
+            valid_sources = ", ".join(
+                f"[{source.source_label}]"
+                for source in context_result.sources
+            )
+
+            retry_messages = prompt_value.to_messages()
+            retry_messages.append(
+                HumanMessage(
+                    content=(
+                        "Your previous answer did not satisfy the citation "
+                        "requirements. Rewrite the answer using only the "
+                        "retrieved context.\n"
+                        "Return separate factual bullet points. Every bullet "
+                        "must end with citations from this allowed list: "
+                        f"{valid_sources}.\n"
+                        "Do not invent citations. Do not include headings, "
+                        "uncited sentences, or introductory conclusions.\n"
+                        "Never report the number of retrieved sources or "
+                        "chunks as the total number of reviews or records.\n"
+                        "Return only the corrected answer."
+                    )
+                )
+            )
+
+            ai_message = self.llm_service.invoke(retry_messages)
+
+            if ai_message.response_metadata.get("done_reason") == "length":
+                raise RuntimeError(
+                    "The retried RAG response was truncated by the "
+                    "output token limit."
+                )
+
+            answer_text = self.output_parser.invoke(ai_message).strip()
+
+            if not self._has_valid_citations(
+                answer_text,
+                context_result.sources,
+            ):
+                raise RAGResponseValidationError(
+                    "The LLM failed citation validation after one retry."
+                )
 
         logger.info(
             "RAG answer generated successfully using %d source(s).",

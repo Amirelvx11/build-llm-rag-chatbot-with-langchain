@@ -31,7 +31,7 @@ class Settings(BaseSettings):
         le=2.0,
         allow_inf_nan=False,
     )
-    ollama_num_predict: int = Field(default=1024, ge=1)
+    ollama_num_predict: int = Field(default=512, ge=1)
     ollama_timeout: float = Field(
         default=120.0,
         gt=0.0,

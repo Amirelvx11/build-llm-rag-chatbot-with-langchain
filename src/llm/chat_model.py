@@ -37,6 +37,25 @@ class LLMService:
             client_kwargs={"timeout": self.settings.ollama_timeout},
         )
 
+    @staticmethod
+    def _validate_completion(response: AIMessage) -> AIMessage:
+        """Reject responses terminated by the output token limit."""
+
+        if not isinstance(response, AIMessage):
+            raise LLMGenerationError(
+                "The model returned an invalid response."
+            )
+
+        done_reason = response.response_metadata.get("done_reason")
+
+        if done_reason == "length":
+            raise LLMGenerationError(
+                "The model reached its output token limit before completing "
+                "the response."
+            )
+
+        return response
+
     def invoke(
         self,
         input: str | PromptValue | Sequence[BaseMessage],
@@ -44,7 +63,8 @@ class LLMService:
         """Generate a response, retrying with the fallback model on failure."""
 
         try:
-            return self._primary_model.invoke(input)
+            response = self._primary_model.invoke(input)
+            return self._validate_completion(response)
 
         except Exception as primary_error:
             if self._fallback_model is None:
@@ -65,7 +85,8 @@ class LLMService:
             )
 
         try:
-            return self._fallback_model.invoke(input)
+            response = self._fallback_model.invoke(input)
+            return self._validate_completion(response)
 
         except Exception as fallback_error:
             logger.exception(

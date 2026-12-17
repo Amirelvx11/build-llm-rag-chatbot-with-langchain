@@ -34,6 +34,7 @@ class RetrievalService:
         *,
         limit: int | None = None,
         document_id: UUID | None = None,
+        hospital_name: str | None = None,
     ) -> list[RetrievalResult]:
         """Retrieve relevant chunks using hybrid search."""
 
@@ -54,6 +55,18 @@ class RetrievalService:
                 f"limit must be between 1 and {MAX_RETRIEVAL_LIMIT}"
             )
 
+        if hospital_name is not None:
+            if not isinstance(hospital_name, str):
+                raise TypeError("hospital_name must be a string")
+
+            hospital_name = hospital_name.strip()
+
+            if not hospital_name:
+                raise ValueError("hospital_name cannot be empty")
+
+            if len(hospital_name) > 200:
+                raise ValueError("hospital_name cannot exceed 200 characters")
+
         candidate_limit = max(
             self.settings.retrieval_candidate_limit,
             result_limit,
@@ -65,12 +78,14 @@ class RetrievalService:
             query_embedding,
             limit=candidate_limit,
             document_id=document_id,
+            hospital_name=hospital_name,
         )
 
         keyword_results = self.chunk_repository.full_text_search(
             query,
             limit=candidate_limit,
             document_id=document_id,
+            hospital_name=hospital_name,
         )
 
         return reciprocal_rank_fusion(

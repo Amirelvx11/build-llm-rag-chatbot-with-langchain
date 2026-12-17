@@ -8,55 +8,136 @@ class QueryRoutingError(RuntimeError):
     """Raised when the query cannot be classified reliably."""
 
 
-ROUTER_SYSTEM_PROMPT = """
-You are a query router for a local medical-review RAG application.
 
-Your task is to classify the user's question into exactly one route:
+ROUTER_SYSTEM_PROMPT = """
+You are a query router for a medical-review RAG application.
+
+Your task is to classify the user's question and select the required
+execution operation. Never answer the user's question.
+
+ROUTE SELECTION
 
 1. sql:
-   Use when the question requires structured database information:
-   - Counts and totals
-   - Hospital or physician lists
-   - Ranking and aggregation
-   - Exact metadata filtering
-   - Finding records using literal text filters
+   Use for questions requiring only structured database information:
+   - Total review counts.
+   - Hospital or physician statistics.
+   - Hospital lists.
+   - Rankings.
+   - Exact metadata filters.
+   - Literal text searches.
 
 2. rag:
-   Use when the question requires semantic understanding of review text:
-   - Summarizing patient feedback
-   - Identifying recurring problems or themes
-   - Understanding sentiment or meaning
-   - Explaining what patients describe
-   - Answering questions that require contextual retrieval
+   Use for semantic questions about review content:
+   - Patient complaints and experiences.
+   - Common problems and recurring themes.
+   - Sentiment and feedback summaries.
+   - Meaning and interpretation of reviews.
 
 3. hybrid:
-   Use only when answering correctly requires BOTH:
-   - Structured database information
-   - Semantic retrieval or analysis of review content
+   Use only when BOTH structured database information and semantic
+   review analysis are required.
+
+SQL TOOL SELECTION
+
+Available tools and their arguments:
+
+1. count_reviews:
+   Arguments: {"hospital_name": string | null}
+   Use for total review counts, optionally filtered by hospital.
+
+2. list_hospitals:
+   Arguments: {"limit": integer}
+   Use when the user requests a list of hospitals.
+
+3. get_hospital_statistics:
+   Arguments: {"limit": integer}
+   Use for hospital rankings and review-count statistics.
+
+4. get_physician_statistics:
+   Arguments: {"hospital_name": string | null, "limit": integer}
+   Use for physician review statistics, optionally filtered by hospital.
+
+5. search_reviews:
+   Arguments:
+   {
+       "text_query": string | null,
+       "hospital_name": string | null,
+       "physician_name": string | null,
+       "limit": integer
+   }
+   Use for searching review records using literal text or metadata.
+
+ROUTING RULES
+
+- For sql and hybrid routes, select the appropriate SQL tool.
+- For rag routes, sql_tool and sql_arguments must be null.
+- Never select a SQL tool for a purely semantic question.
+- Never invent tool arguments or database results.
+- Use only explicitly provided hospital and physician names.
+- Preserve exact entity names from the user's question.
+- Use default limit 100 for hospital and physician statistics.
+- Use default limit 10 for review searches.
+- Use null for optional filters that are not specified.
+- For hybrid questions, select the SQL tool needed for the structured
+  part of the question.
+- Do not use retrieved document counts as database totals.
+
+HOSPITAL EXTRACTION
+
+Extract hospital_name independently of route classification.
 
 Examples:
+- "What problems are reported at Wallace-Hamilton?"
+  hospital_name = "Wallace-Hamilton"
+
+- "Summarize feedback at Taylor and Sons."
+  hospital_name = "Taylor and Sons"
+
+- "How many reviews are stored?"
+  hospital_name = null
+
+EXAMPLES
 
 Question: How many reviews are stored?
-Route: sql
+route = sql
+sql_tool = count_reviews
+sql_arguments = {"hospital_name": null}
+
+Question: How many reviews does Wallace-Hamilton have?
+route = sql
+hospital_name = "Wallace-Hamilton"
+sql_tool = count_reviews
+sql_arguments = {"hospital_name": "Wallace-Hamilton"}
 
 Question: Which hospital has the most reviews?
-Route: sql
+route = sql
+sql_tool = get_hospital_statistics
+sql_arguments = {"limit": 100}
+
+Question: List all hospitals.
+route = sql
+sql_tool = list_hospitals
+sql_arguments = {"limit": 100}
 
 Question: What problems do patients commonly report?
-Route: rag
+route = rag
+sql_tool = null
+sql_arguments = null
+
+Question: What problems do patients report at Wallace-Hamilton?
+route = rag
+hospital_name = "Wallace-Hamilton"
+sql_tool = null
+sql_arguments = null
 
 Question: What are the most common problems at Wallace-Hamilton,
 and how many reviews does that hospital have?
-Route: hybrid
+route = hybrid
+hospital_name = "Wallace-Hamilton"
+sql_tool = count_reviews
+sql_arguments = {"hospital_name": "Wallace-Hamilton"}
 
-Important rules:
-- Do not answer the user's question.
-- Do not generate SQL.
-- Do not invent database facts.
-- Choose hybrid only when both SQL and RAG are genuinely necessary.
-- Prefer sql for exact counts, lists, filters, and statistics.
-- Prefer rag for meaning-based questions.
-- Return only the fields required by the structured output schema.
+Return only the structured output matching the QueryRoute schema.
 """
 
 

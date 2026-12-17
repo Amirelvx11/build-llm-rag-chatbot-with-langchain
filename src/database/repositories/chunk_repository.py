@@ -16,6 +16,28 @@ class ChunkRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
+    @staticmethod
+    def _normalize_hospital_name(
+        hospital_name: str | None,
+    ) -> str | None:
+        """Validate and normalize an optional hospital filter."""
+
+        if hospital_name is None:
+            return None
+
+        if not isinstance(hospital_name, str):
+            raise TypeError("hospital_name must be a string")
+
+        hospital_name = hospital_name.strip()
+
+        if not hospital_name:
+            raise ValueError("hospital_name cannot be empty")
+
+        if len(hospital_name) > 200:
+            raise ValueError("hospital_name cannot exceed 200 characters")
+
+        return hospital_name.lower()
+
     def create(
         self,
         *,
@@ -72,6 +94,7 @@ class ChunkRepository:
         *,
         limit: int = 5,
         document_id: uuid.UUID | None = None,
+        hospital_name: str | None = None,
     ) -> list[tuple[Chunk, float]]:
         """Retrieve chunks ordered by ascending cosine distance."""
 
@@ -96,8 +119,8 @@ class ChunkRepository:
             )
 
         vector = [float(value) for value in query_embedding]
-
         distance = Chunk.embedding.cosine_distance(vector)
+        hospital_name = self._normalize_hospital_name(hospital_name)
 
         statement = (
             select(Chunk, distance.label("distance"))
@@ -109,6 +132,13 @@ class ChunkRepository:
         if document_id is not None:
             statement = statement.where(
                 Chunk.document_id == document_id
+            )
+
+        if hospital_name is not None:
+            statement = statement.join(Chunk.document).where(
+                func.lower(
+                    Document.document_metadata["hospital_name"].as_string()
+                ) == hospital_name
             )
 
         results = self.session.execute(statement).all()
@@ -124,6 +154,7 @@ class ChunkRepository:
         *,
         limit: int = 5,
         document_id: uuid.UUID | None = None,
+        hospital_name: str | None = None,
     ) -> list[tuple[Chunk, float]]:
         """Retrieve chunks using PostgreSQL full-text search."""
 
@@ -137,6 +168,8 @@ class ChunkRepository:
             raise ValueError(
                 f"limit must be between 1 and {MAX_RETRIEVAL_LIMIT}"
             )
+
+        hospital_name = self._normalize_hospital_name(hospital_name)
 
         search_query = func.websearch_to_tsquery(
             "english",
@@ -155,6 +188,13 @@ class ChunkRepository:
             .order_by(rank.desc(), Chunk.id.asc())
             .limit(limit)
         )
+
+        if hospital_name is not None:
+            statement = statement.join(Chunk.document).where(
+                func.lower(
+                    Document.document_metadata["hospital_name"].as_string()
+                ) == hospital_name
+            )
 
         if document_id is not None:
             statement = statement.where(
